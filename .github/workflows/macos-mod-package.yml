@@ -1,0 +1,127 @@
+# Copyright (c) 2026 Nelaric Contributors
+name: Build and Verify macOS Test Mods
+
+on:
+  push:
+    branches: [ci/macos-mod-package]
+    paths: [".github/workflows/macos-mod-package.yml", "Scripts/**", "Fixtures/**"]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  FRAMEWORK_COMMIT: 2803935882e69ab99f160b554dbca218b8e8418f
+  MAC_TEST_PUBLISHER_PUBLIC_KEY: ${{ vars.MAC_TEST_PUBLISHER_PUBLIC_KEY }}
+
+jobs:
+  native:
+    name: Cook and run on Mac ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      MOD_ARCH: ${{ matrix.arch }}
+      MAC_WORK: ${{ runner.temp }}/mac-test-mods
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5.6.0
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+      - name: Fetch pinned licensed UE inputs
+        env:
+          GH_TOKEN: ${{ secrets.UMFCI_READ_TOKEN }}
+        run: python Scripts/PrepareMacEngine.py download "$MAC_WORK" "$MOD_ARCH"
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: Nelaric/UnrealModFramework
+          ref: ${{ env.FRAMEWORK_COMMIT }}
+          path: framework
+          persist-credentials: false
+      - name: Set up the native UE Cooker
+        run: |
+          command -v zstd >/dev/null || brew install zstd
+          python Scripts/PrepareMacEngine.py provision "$MAC_WORK" "$MOD_ARCH"
+      - name: Build and Cook the Game and all three DLCs
+        run: python Scripts/MacTestMods.py build "$MAC_WORK" "$MOD_ARCH"
+      - name: Hand off inspected native Mod payloads
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-payloads-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-test-mods/payloads/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Load the same three signed Mod packages in the cooked native Game
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python Scripts/MacTestMods.py verify "$MAC_WORK" "$MOD_ARCH"
+
+  assemble:
+    name: Verify and sign the two-target packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    env:
+      MAC_WORK: ${{ runner.temp }}/mac-test-mods
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: Nelaric/UnrealModFramework
+          ref: ${{ env.FRAMEWORK_COMMIT }}
+          path: framework
+          persist-credentials: false
+      - name: Assemble both native payloads and sign with the test publisher key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_TEST_PUBLISHER_KEY: ${{ secrets.MAC_TEST_PUBLISHER_KEY }}
+        run: python3 Scripts/MacTestMods.py assemble "$MAC_WORK"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-candidates-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-test-mods/candidates/
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Publish the three verified Mod packages
+    needs: [native, assemble]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-candidates-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidates
+      - name: Release the byte-identical test fixtures
+        working-directory: ${{ runner.temp }}/candidates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: macos-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          sha256sum --strict --check SHA256SUMS
+          assets=(ModA-1.0.0-macos.mod ModB-1.0.0-macos.mod ModC-1.0.0-macos.mod)
+          for asset in "${assets[@]}"; do
+            bytes="$(stat --format=%s -- "$asset")"
+            test "$bytes" -gt 0 && test "$bytes" -lt 100000000 || exit 1
+          done
+          gh release create "$RELEASE_TAG" "${assets[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --draft --title "macOS TestSuite Mod fixtures" \
+            --notes "Framework $FRAMEWORK_COMMIT. Each Mod passed its TestSuite Game loading and behavior test on native Intel and Apple Silicon Mac runners."
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false

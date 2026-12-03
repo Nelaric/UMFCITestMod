@@ -31,7 +31,6 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       MOD_ARCH: ${{ matrix.arch }}
-      MAC_WORK: ${{ runner.temp }}/mac-test-mods
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -43,7 +42,7 @@ jobs:
       - name: Fetch pinned licensed UE inputs
         env:
           GH_TOKEN: ${{ secrets.UMFCI_READ_TOKEN }}
-        run: python Scripts/PrepareMacEngine.py download "$MAC_WORK" "$MOD_ARCH"
+        run: python Scripts/PrepareMacEngine.py download "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: Nelaric/UnrealModFramework
@@ -53,9 +52,9 @@ jobs:
       - name: Set up the native UE Cooker
         run: |
           command -v zstd >/dev/null || brew install zstd
-          python Scripts/PrepareMacEngine.py provision "$MAC_WORK" "$MOD_ARCH"
+          python Scripts/PrepareMacEngine.py provision "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
       - name: Build and Cook the Game and all three DLCs
-        run: python Scripts/MacTestMods.py build "$MAC_WORK" "$MOD_ARCH"
+        run: python Scripts/MacTestMods.py build "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
       - name: Hand off inspected native Mod payloads
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -66,14 +65,12 @@ jobs:
       - name: Load the same three signed Mod packages in the cooked native Game
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python Scripts/MacTestMods.py verify "$MAC_WORK" "$MOD_ARCH"
+        run: python Scripts/MacTestMods.py verify "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
 
   assemble:
     name: Verify and sign the two-target packages
     runs-on: ubuntu-24.04
     timeout-minutes: 250
-    env:
-      MAC_WORK: ${{ runner.temp }}/mac-test-mods
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -88,7 +85,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAC_TEST_PUBLISHER_KEY: ${{ secrets.MAC_TEST_PUBLISHER_KEY }}
-        run: python3 Scripts/MacTestMods.py assemble "$MAC_WORK"
+        run: python3 Scripts/MacTestMods.py assemble "$RUNNER_TEMP/mac-test-mods"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-candidates-${{ github.run_attempt }}

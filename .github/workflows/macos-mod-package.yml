@@ -25,9 +25,9 @@ jobs:
       matrix:
         include:
           - arch: x64
-            runner: macos-15-intel
+            runner: ${{ vars.MAC_X64_RUNNER || 'macos-15-intel' }}
           - arch: arm64
-            runner: macos-15
+            runner: ${{ vars.MAC_ARM64_RUNNER || 'macos-15' }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       MOD_ARCH: ${{ matrix.arch }}
@@ -39,9 +39,7 @@ jobs:
         with:
           python-version: "3.12"
           architecture: ${{ matrix.arch }}
-      - name: Install Epic Games UE 5.6.1 for macOS
-        env:
-          EPIC_UE_MAC_INSTALLER_URL: ${{ secrets.EPIC_UE_MAC_INSTALLER_URL }}
+      - name: Verify UE 5.6.1 from Epic Games Launcher
         run: python Scripts/PrepareMacEngine.py "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

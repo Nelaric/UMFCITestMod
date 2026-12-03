@@ -39,20 +39,16 @@ jobs:
         with:
           python-version: "3.12"
           architecture: ${{ matrix.arch }}
-      - name: Fetch pinned licensed UE inputs
+      - name: Install Epic Games UE 5.6.1 for macOS
         env:
-          GH_TOKEN: ${{ secrets.UMFCI_READ_TOKEN || github.token }}
-        run: python Scripts/PrepareMacEngine.py download "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
+          EPIC_UE_MAC_INSTALLER_URL: ${{ secrets.EPIC_UE_MAC_INSTALLER_URL }}
+        run: python Scripts/PrepareMacEngine.py "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: Nelaric/UnrealModFramework
           ref: ${{ env.FRAMEWORK_COMMIT }}
           path: framework
           persist-credentials: false
-      - name: Set up the native UE Cooker
-        run: |
-          command -v zstd >/dev/null || brew install zstd
-          python Scripts/PrepareMacEngine.py provision "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
       - name: Build and Cook the Game and all three DLCs
         run: python Scripts/MacTestMods.py build "$RUNNER_TEMP/mac-test-mods" "$MOD_ARCH"
       - name: Hand off inspected native Mod payloads

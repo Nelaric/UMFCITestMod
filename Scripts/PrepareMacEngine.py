@@ -39,12 +39,14 @@ def assets(arch):
 
 
 def download(directory, arch):
-    require(os.environ.get("GH_TOKEN"), "Configure UMFCI_READ_TOKEN with read access to the private UMFCI v1.0.1 assets.")
+    require(os.environ.get("GH_TOKEN"), "The runner has no GitHub token for the UE Release download.")
     directory.mkdir(parents=True, exist_ok=True)
     for name in assets(arch):
         path = directory / name
-        subprocess.run(["gh", "release", "download", RELEASE, "--repo", REPOSITORY, "--pattern", name,
-                        "--output", path], check=True)
+        downloaded = subprocess.run(["gh", "release", "download", RELEASE, "--repo", REPOSITORY, "--pattern", name,
+                                     "--output", path], check=False)
+        require(downloaded.returncode == 0, f"Could not download {name} from {REPOSITORY} {RELEASE}. "
+                "The workflow needs UMFCI_READ_TOKEN if the repository token cannot read that release.")
         with path.open("rb") as stream:
             require(hashlib.file_digest(stream, "sha256").hexdigest() == ASSETS[name],
                     f"The private UMFCI asset digest differs for {name}.")
@@ -56,6 +58,27 @@ def extract(archive, destination, *members):
         subprocess.run(["tar", "-xf", "-", "-C", destination, *members], stdin=source.stdout, check=True)
         require(source.wait() == 0, f"Invalid compressed archive {archive.name}.")
     archive.unlink()
+
+
+def cook_dependencies(root, arch):
+    # Link libraries and Editor plugins are already supplied by the two native SDKs.
+    patterns = [
+        "**",
+        "!/Engine/Build/Mac/**",
+        "!/Engine/Config/**",
+        "!/Engine/Content/**",
+        "/Engine/Content/Localization/**",
+        "!/Engine/Content/Localization/**/en/**",
+        "!/Engine/Content/Localization/**/*.locmeta",
+        "!/Engine/Shaders/**",
+        "!/Engine/Binaries/DotNET/*.dll",
+        "!/Engine/Binaries/ThirdParty/fastJSON/**",
+        f"!/Engine/Binaries/ThirdParty/DotNet/8.0.300/mac-{arch}/**",
+        "!/Engine/Binaries/Mac/BootstrapPackagedGame.app/**",
+        "!/Engine/Binaries/Mac/zen",
+        "!/Engine/Binaries/Mac/zenserver",
+    ]
+    (root / ".gitdepsignore").write_text("\n".join(patterns) + "\n", encoding="ascii")
 
 
 def provision(work, arch):
@@ -76,6 +99,7 @@ def provision(work, arch):
 
     exclusions = ("Win32", "Win64", "WinARM64", "Windows", "Linux", "LinuxArm64", "Android", "IOS", "TVOS",
                   "VisionOS", "HoloLens", "Lumin", "PS4", "PS5", "Switch", "XboxOne", "XSX")
+    cook_dependencies(root, arch)
     dependency_tool = engine / "Binaries/DotNET/GitDependencies" / f"osx-{arch}/GitDependencies"
     dependency_tool.chmod(0o755)
     subprocess.run([dependency_tool, "--force", "--no-cache", "--threads=4",
